@@ -4,6 +4,8 @@ export type FormationId = '2-2-1' | '1-3-1' | '3-1-1';
 
 export type MatchMode = 'h2h' | 'vs_attack';
 
+export type DifficultyLevel = 'normal' | 'hard' | 'super_hard';
+
 export type GamePhase =
   | 'title'
   | 'playing'
@@ -60,6 +62,8 @@ export interface MatchStats {
 export interface HudSnapshot {
   phase: GamePhase;
   mode: MatchMode;
+  difficulty: DifficultyLevel;
+  autoSwitch: boolean;
   half: 1 | 2;
   clockMinutes: number; // 0 to 90 for H2H, or seconds remaining for VS Attack
   vsTimeLeft: number;

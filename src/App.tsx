@@ -8,12 +8,14 @@ import { MatchHud } from './components/MatchHud';
 import { MatchModal } from './components/MatchModal';
 import { PackModal } from './components/PackModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { SettingsModal } from './components/SettingsModal';
 import { SquadModal } from './components/SquadModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { soundEngine } from './game/audio';
 import { FootballEngine } from './game/engine';
 import { INITIAL_ROSTER, OPPONENT_CLUBS } from './game/squadData';
 import type {
+  DifficultyLevel,
   FormationId,
   HudSnapshot,
   MatchMode,
@@ -30,6 +32,8 @@ interface ClubSave {
   coins: number;
   wins: number;
   formation: FormationId;
+  difficulty: DifficultyLevel;
+  autoSwitch: boolean;
 }
 
 function loadClubSave(): ClubSave {
@@ -38,12 +42,20 @@ function loadClubSave(): ClubSave {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ClubSave>;
       if (Array.isArray(parsed.squad) && parsed.squad.length === 6) {
+        const diff =
+          parsed.difficulty === 'normal' ||
+          parsed.difficulty === 'hard' ||
+          parsed.difficulty === 'super_hard'
+            ? parsed.difficulty
+            : 'normal';
         return {
           squad: parsed.squad,
           reserves: Array.isArray(parsed.reserves) ? parsed.reserves : [],
           coins: typeof parsed.coins === 'number' ? parsed.coins : 1200,
           wins: typeof parsed.wins === 'number' ? parsed.wins : 0,
           formation: parsed.formation || '2-2-1',
+          difficulty: diff,
+          autoSwitch: typeof parsed.autoSwitch === 'boolean' ? parsed.autoSwitch : true,
         };
       }
     }
@@ -56,6 +68,8 @@ function loadClubSave(): ClubSave {
     coins: 1200,
     wins: 0,
     formation: '2-2-1',
+    difficulty: 'normal',
+    autoSwitch: true,
   };
 }
 
@@ -93,6 +107,8 @@ const INITIAL_HUD: HudSnapshot = {
     awayTackles: 0,
   },
   cameraPreset: 'broadcast',
+  difficulty: 'normal',
+  autoSwitch: true,
 };
 
 export default function App() {
@@ -105,6 +121,8 @@ export default function App() {
   const [coins, setCoins] = useState<number>(initialSave.coins);
   const [wins, setWins] = useState<number>(initialSave.wins);
   const [formation, setFormation] = useState<FormationId>(initialSave.formation);
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>(initialSave.difficulty);
+  const [autoSwitch, setAutoSwitch] = useState<boolean>(initialSave.autoSwitch);
 
   const [mode, setMode] = useState<MatchMode>('h2h');
   const [opponent, setOpponent] = useState<OpponentClub>(OPPONENT_CLUBS[1]);
@@ -114,17 +132,26 @@ export default function App() {
 
   const [squadModalOpen, setSquadModalOpen] = useState(false);
   const [packModalOpen, setPackModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [webglError, setWebglError] = useState(false);
 
-  // Persist club progress
+  // Persist club progress & settings
   useEffect(() => {
     try {
-      const data: ClubSave = { squad, reserves, coins, wins, formation };
+      const data: ClubSave = {
+        squad,
+        reserves,
+        coins,
+        wins,
+        formation,
+        difficulty,
+        autoSwitch,
+      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
       // ignore storage quota errors
     }
-  }, [squad, reserves, coins, wins, formation]);
+  }, [squad, reserves, coins, wins, formation, difficulty, autoSwitch]);
 
   const handleMatchEnd = useCallback((finalSnap: HudSnapshot) => {
     const won = finalSnap.homeScore > finalSnap.awayScore;
@@ -180,18 +207,21 @@ export default function App() {
     setCoinsAwarded(0);
     setSquadModalOpen(false);
     setPackModalOpen(false);
+    setSettingsModalOpen(false);
     engineRef.current.startMatch({
       mode,
       formation,
       squad,
       opponent,
+      difficulty,
+      autoSwitch,
     });
-  }, [mode, formation, squad, opponent]);
+  }, [mode, formation, squad, opponent, difficulty, autoSwitch]);
 
   // Enter / Space shortcut on Title Screen
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (hud.phase !== 'title' || squadModalOpen || packModalOpen) return;
+      if (hud.phase !== 'title' || squadModalOpen || packModalOpen || settingsModalOpen) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'SELECT' || tag === 'INPUT' || tag === 'BUTTON') return;
       if (e.code === 'Enter' || e.code === 'Space') {
@@ -201,7 +231,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.phase, squadModalOpen, packModalOpen, startMatch]);
+  }, [hud.phase, squadModalOpen, packModalOpen, settingsModalOpen, startMatch]);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -209,6 +239,16 @@ export default function App() {
       soundEngine.setMuted(next);
       return next;
     });
+  }, []);
+
+  const handleDifficultyChange = useCallback((level: DifficultyLevel) => {
+    setDifficulty(level);
+    engineRef.current?.setDifficulty(level);
+  }, []);
+
+  const handleAutoSwitchChange = useCallback((enabled: boolean) => {
+    setAutoSwitch(enabled);
+    engineRef.current?.setAutoSwitch(enabled);
   }, []);
 
   const handleVirtualInput = useCallback((patch: Partial<VirtualInputState>) => {
@@ -281,6 +321,8 @@ export default function App() {
         <TitleOverlay
           mode={mode}
           onModeChange={setMode}
+          difficulty={difficulty}
+          onDifficultyChange={handleDifficultyChange}
           formation={formation}
           onFormationChange={setFormation}
           opponent={opponent}
@@ -293,6 +335,7 @@ export default function App() {
           onStartMatch={startMatch}
           onOpenSquad={() => setSquadModalOpen(true)}
           onOpenPacks={() => setPackModalOpen(true)}
+          onOpenSettings={() => setSettingsModalOpen(true)}
         />
       )}
 
@@ -316,6 +359,7 @@ export default function App() {
           onResume={() => engineRef.current?.setPhase('playing')}
           onRestart={startMatch}
           onToggleCamera={() => engineRef.current?.toggleCameraPreset()}
+          onOpenSettings={() => setSettingsModalOpen(true)}
           onQuitToTitle={() => engineRef.current?.setPhase('title')}
         />
       )}
@@ -343,6 +387,21 @@ export default function App() {
           onAddCoins={(amt) => setCoins((prev) => prev + amt)}
           onAddPlayer={(card) => setReserves((prev) => [...prev, card])}
           onClose={() => setPackModalOpen(false)}
+        />
+      )}
+
+      {/* Settings Modal */}
+      {settingsModalOpen && (
+        <SettingsModal
+          difficulty={difficulty}
+          onDifficultyChange={handleDifficultyChange}
+          autoSwitch={autoSwitch}
+          onAutoSwitchChange={handleAutoSwitchChange}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          cameraPreset={hud.cameraPreset}
+          onToggleCamera={() => engineRef.current?.toggleCameraPreset()}
+          onClose={() => setSettingsModalOpen(false)}
         />
       )}
 

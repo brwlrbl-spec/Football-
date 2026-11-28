@@ -1,12 +1,20 @@
 import React from 'react';
-import { Volume2, VolumeX, Users, PackageOpen, Play } from 'lucide-react';
+import { Volume2, VolumeX, Users, PackageOpen, Play, Settings } from 'lucide-react';
 import { FORMATIONS, OPPONENT_CLUBS, computeTeamOvr } from '../game/squadData';
-import type { FormationId, MatchMode, OpponentClub, PlayerCard } from '../game/types';
+import type {
+  DifficultyLevel,
+  FormationId,
+  MatchMode,
+  OpponentClub,
+  PlayerCard,
+} from '../game/types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TitleOverlayProps {
   mode: MatchMode;
   onModeChange: (m: MatchMode) => void;
+  difficulty: DifficultyLevel;
+  onDifficultyChange: (d: DifficultyLevel) => void;
   formation: FormationId;
   onFormationChange: (f: FormationId) => void;
   opponent: OpponentClub;
@@ -19,11 +27,14 @@ interface TitleOverlayProps {
   onStartMatch: () => void;
   onOpenSquad: () => void;
   onOpenPacks: () => void;
+  onOpenSettings: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   mode,
   onModeChange,
+  difficulty,
+  onDifficultyChange,
   formation,
   onFormationChange,
   opponent,
@@ -36,12 +47,13 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onStartMatch,
   onOpenSquad,
   onOpenPacks,
+  onOpenSettings,
 }) => {
   const teamOvr = computeTeamOvr(squad);
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-5 md:p-8 bg-gradient-to-r from-slate-950/85 via-slate-950/45 to-transparent">
-      {/* Top Bar: Club Summary & Audio Toggle */}
+      {/* Top Bar: Club Summary, Settings & Audio Toggle */}
       <div className="flex items-center justify-between gap-4">
         <div className="pointer-events-auto flex items-center gap-3 text-xs md:text-sm font-medium text-slate-200 tracking-wide tabular-nums">
           <span className="font-display text-base md:text-lg font-bold text-amber-400">
@@ -59,12 +71,21 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <PWAInstallButton />
           <button
             type="button"
+            onClick={onOpenSettings}
+            aria-label="Open match settings"
+            className="pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900/90 border border-slate-700/80 text-slate-200 hover:bg-slate-800 hover:text-white transition-colors text-xs font-medium cursor-pointer"
+          >
+            <Settings className="w-4 h-4 text-sky-400" />
+            <span className="whitespace-nowrap">Settings</span>
+          </button>
+          <button
+            type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
             className="pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900/90 border border-slate-700/80 text-slate-200 hover:bg-slate-800 hover:text-white transition-colors text-xs font-medium cursor-pointer"
           >
             {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
-            <span className="whitespace-nowrap">{muted ? 'Sound Off' : 'Sound On'}</span>
+            <span className="whitespace-nowrap hidden sm:inline">{muted ? 'Sound Off' : 'Sound On'}</span>
           </button>
         </div>
       </div>
@@ -194,6 +215,31 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 </option>
               ))}
             </select>
+          </div>
+        </div>
+
+        {/* AI Difficulty Selector */}
+        <div className="space-y-1.5">
+          <div className="text-xs font-semibold text-slate-400">AI Difficulty</div>
+          <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-900/90 border border-slate-800 rounded-lg">
+            {(
+              [
+                ['normal', 'Normal', 'bg-emerald-500 text-slate-950'],
+                ['hard', 'Hard', 'bg-amber-400 text-slate-950'],
+                ['super_hard', 'Super Hard', 'bg-rose-500 text-white'],
+              ] as const
+            ).map(([id, label, activeCls]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onDifficultyChange(id)}
+                className={`py-2 px-2 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  difficulty === id ? activeCls : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
 

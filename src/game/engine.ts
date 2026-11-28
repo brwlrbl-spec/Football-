@@ -18,6 +18,7 @@ import {
 } from './textures';
 import type {
   CameraPreset,
+  DifficultyLevel,
   FormationId,
   GamePhase,
   HudSnapshot,
@@ -80,11 +81,66 @@ const _camGoalPos = new THREE.Vector3();
 const _camGoalLook = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 
+const DIFFICULTY_TUNING: Record<
+  DifficultyLevel,
+  {
+    aiSpeedScale: number;
+    aiTackleRate: number;
+    aiShotPowerScale: number;
+    aiPassRate: number;
+    gkScale: number;
+    vsRivalProbBonus: number;
+    vsRivalIntervalMin: number;
+    vsRivalIntervalSpread: number;
+    doublePress: boolean;
+    aimSharpness: number;
+  }
+> = {
+  normal: {
+    aiSpeedScale: 1.0,
+    aiTackleRate: 1.0,
+    aiShotPowerScale: 1.0,
+    aiPassRate: 1.0,
+    gkScale: 1.0,
+    vsRivalProbBonus: 0,
+    vsRivalIntervalMin: 6.2,
+    vsRivalIntervalSpread: 4.2,
+    doublePress: false,
+    aimSharpness: 0.55,
+  },
+  hard: {
+    aiSpeedScale: 1.15,
+    aiTackleRate: 1.55,
+    aiShotPowerScale: 1.14,
+    aiPassRate: 1.45,
+    gkScale: 1.24,
+    vsRivalProbBonus: 0.14,
+    vsRivalIntervalMin: 4.8,
+    vsRivalIntervalSpread: 3.0,
+    doublePress: false,
+    aimSharpness: 0.78,
+  },
+  super_hard: {
+    aiSpeedScale: 1.28,
+    aiTackleRate: 2.25,
+    aiShotPowerScale: 1.26,
+    aiPassRate: 2.0,
+    gkScale: 1.46,
+    vsRivalProbBonus: 0.26,
+    vsRivalIntervalMin: 3.5,
+    vsRivalIntervalSpread: 2.2,
+    doublePress: true,
+    aimSharpness: 0.94,
+  },
+};
+
 export interface EngineStartConfig {
   mode: MatchMode;
   formation: FormationId;
   squad: PlayerCard[];
   opponent: OpponentClub;
+  difficulty?: DifficultyLevel;
+  autoSwitch?: boolean;
 }
 
 export class FootballEngine {
@@ -115,6 +171,9 @@ export class FootballEngine {
   private opponent: OpponentClub = OPPONENT_CLUBS[1];
   private squadCards: PlayerCard[] = [];
   private cameraPreset: CameraPreset = 'broadcast';
+  private difficulty: DifficultyLevel = 'normal';
+  private autoSwitch = true;
+  private autoSwitchCooldown = 0;
 
   private half: 1 | 2 = 1;
   private matchClockSeconds = 0; // counts 0..90 real seconds (representing 90 match minutes)
@@ -479,6 +538,8 @@ export class FootballEngine {
     this.formation = config.formation;
     this.squadCards = config.squad;
     this.opponent = config.opponent;
+    if (config.difficulty) this.difficulty = config.difficulty;
+    if (typeof config.autoSwitch === 'boolean') this.autoSwitch = config.autoSwitch;
 
     this.stats = this.emptyStats();
     this.half = 1;
@@ -491,6 +552,7 @@ export class FootballEngine {
     this.chanceLabel = null;
     this.shotCharge = 0;
     this.isChargingShot = false;
+    this.autoSwitchCooldown = 0;
 
     this.spawnTeams(config.squad, config.formation, config.opponent);
 
@@ -511,6 +573,16 @@ export class FootballEngine {
       this.shotCharge = 0;
       this.isChargingShot = false;
     }
+    this.emitHud(true);
+  }
+
+  public setDifficulty(level: DifficultyLevel) {
+    this.difficulty = level;
+    this.emitHud(true);
+  }
+
+  public setAutoSwitch(enabled: boolean) {
+    this.autoSwitch = enabled;
     this.emitHud(true);
   }
 
@@ -792,6 +864,8 @@ export class FootballEngine {
     if (this.phase !== 'playing') return;
 
     this.pickupLockTimer = Math.max(0, this.pickupLockTimer - dt);
+    this.autoSwitchCooldown = Math.max(0, this.autoSwitchCooldown - dt);
+    this.updateAutoSwitch();
     this.handlePlayerInput(dt);
     this.updateAI(dt);
     this.updatePlayersPhysics(dt);
@@ -830,17 +904,23 @@ export class FootballEngine {
       this.vsTimeLeft -= dt;
       this.vsAiTimer -= dt;
       if (this.vsAiTimer <= 0) {
-        // Opponent AI simulates rival chances scaled by opponent OVR vs player OVR
+        // Opponent AI simulates rival chances scaled by opponent OVR vs player OVR + difficulty
+        const tune = DIFFICULTY_TUNING[this.difficulty];
         const homeAvg =
           this.squadCards.reduce((a, b) => a + b.ovr, 0) /
           Math.max(1, this.squadCards.length);
         const diffEdge = (this.opponent.ovr - homeAvg) * 0.015;
-        const scoreProb = THREE.MathUtils.clamp(0.32 + diffEdge, 0.14, 0.62);
+        const scoreProb = THREE.MathUtils.clamp(
+          0.32 + diffEdge + tune.vsRivalProbBonus,
+          0.14,
+          0.82
+        );
         if (Math.random() < scoreProb) {
           this.stats.awayScore += 1;
           this.emitHud(true);
         }
-        this.vsAiTimer = 6.2 + Math.random() * 4.2;
+        this.vsAiTimer =
+          tune.vsRivalIntervalMin + Math.random() * tune.vsRivalIntervalSpread;
       }
 
       // If away team holds or clears the ball past midfield in VS Attack, advance to next chance
@@ -1006,6 +1086,40 @@ export class FootballEngine {
     this.prevShootHeld = shootHeld;
   }
 
+  private updateAutoSwitch() {
+    if (!this.autoSwitch || this.autoSwitchCooldown > 0) return;
+    if (this.ballOwner && this.ballOwner.team === 'home') return;
+
+    const current = this.players[this.controlledIdx];
+    let bestIdx = this.controlledIdx;
+    let bestDistSq = Infinity;
+
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (p.team !== 'home' || p.role === 'GK') continue;
+      const dSq = p.pos.distanceToSquared(this.ballPos);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+
+    if (bestIdx === this.controlledIdx) return;
+
+    if (!current || current.team !== 'home' || current.role === 'GK') {
+      this.controlledIdx = bestIdx;
+      this.autoSwitchCooldown = 0.28;
+      return;
+    }
+
+    const currDist = current.pos.distanceTo(this.ballPos);
+    const bestDist = Math.sqrt(bestDistSq);
+    if (bestDist + 1.15 < currDist) {
+      this.controlledIdx = bestIdx;
+      this.autoSwitchCooldown = 0.28;
+    }
+  }
+
   private switchToNearestHomePlayer() {
     let bestIdx = this.controlledIdx;
     let bestDist = Infinity;
@@ -1039,11 +1153,12 @@ export class FootballEngine {
     for (const mate of teammates) {
       _v1.copy(mate.pos).sub(passer.pos);
       const dist = _v1.length();
-      if (dist < 1 || dist > 48) continue;
+      if (dist < 1 || dist > 78) continue;
       _v1.divideScalar(dist);
       const dot = _v1.x * dirX + _v1.z * dirZ;
-      const forwardBonus = passer.team === 'home' && mate.pos.x > passer.pos.x ? 0.25 : 0;
-      const score = dot * 2.2 - dist * 0.025 + forwardBonus;
+      const forwardBonus = passer.team === 'home' && mate.pos.x > passer.pos.x ? 0.22 : 0;
+      const distPenalty = hasAim ? dist * 0.004 : dist * 0.008;
+      const score = dot * 2.8 - distPenalty + forwardBonus;
       if (score > bestScore) {
         bestScore = score;
         bestTarget = mate;
@@ -1055,23 +1170,46 @@ export class FootballEngine {
     this.lastTouchPlayer = passer;
 
     if (bestTarget) {
-      const lead = isThrough ? 4.8 : 1.3;
+      const distToMate = passer.pos.distanceTo(bestTarget.pos);
+      const attackDir = passer.team === 'home' ? 1 : -1;
+      const lead = isThrough
+        ? THREE.MathUtils.clamp(distToMate * 0.24, 3.2, 8.5)
+        : THREE.MathUtils.clamp(distToMate * 0.06, 0.7, 2.2);
+
       const targetX = THREE.MathUtils.clamp(
-        bestTarget.pos.x + (passer.team === 'home' ? lead : -lead) + bestTarget.vel.x * 0.3,
-        -HALF_LEN + 2,
-        HALF_LEN - 2
+        bestTarget.pos.x + attackDir * lead + bestTarget.vel.x * (isThrough ? 0.42 : 0.25),
+        -HALF_LEN + 1.8,
+        HALF_LEN - 1.8
       );
       const targetZ = THREE.MathUtils.clamp(
-        bestTarget.pos.z + bestTarget.vel.z * 0.3,
-        -HALF_WID + 1.5,
-        HALF_WID - 1.5
+        bestTarget.pos.z + bestTarget.vel.z * (isThrough ? 0.42 : 0.25),
+        -HALF_WID + 1.4,
+        HALF_WID - 1.4
       );
+
       _v1.set(targetX - this.ballPos.x, 0, targetZ - this.ballPos.z);
       const dist = Math.max(1, _v1.length());
       _v1.divideScalar(dist);
 
-      const passSpeed = THREE.MathUtils.clamp(13 + dist * 0.55 + (passer.passing - 75) * 0.1, 14, 29);
-      this.ballVel.set(_v1.x * passSpeed, isThrough ? 4.6 : 1.2, _v1.z * passSpeed);
+      if (dist <= 11 && !isThrough) {
+        // Crisp short ground pass scaled to overcome grass friction
+        const skillBoost = (passer.passing - 75) * 0.08;
+        const passSpeed = THREE.MathUtils.clamp(dist * 1.55 + 7.2 + skillBoost, 12.5, 25);
+        this.ballVel.set(_v1.x * passSpeed, 1.05, _v1.z * passSpeed);
+      } else {
+        // Driven / lofted ballistic pass so medium & long passes reach far teammates cleanly
+        const passSkillTrim = (passer.passing - 75) * 0.004;
+        const baseT = isThrough ? 0.38 + dist * 0.022 : 0.30 + dist * 0.019;
+        const flightTime = THREE.MathUtils.clamp(baseT - passSkillTrim, 0.42, 1.35);
+        const airComp = (0.22 * flightTime) / Math.max(0.01, 1 - Math.exp(-0.22 * flightTime));
+        const passSpeed = THREE.MathUtils.clamp((dist / flightTime) * airComp, 14, 44);
+        const vy = THREE.MathUtils.clamp(
+          (0.45 - this.ballPos.y) / flightTime - 0.5 * GRAVITY * flightTime,
+          2.4,
+          15.5
+        );
+        this.ballVel.set(_v1.x * passSpeed, vy, _v1.z * passSpeed);
+      }
       this.ballSpinY = 0;
 
       if (passer.team === 'home') {
@@ -1079,8 +1217,8 @@ export class FootballEngine {
         if (idx !== -1) this.controlledIdx = idx;
       }
     } else {
-      const speed = isThrough ? 24 : 18;
-      this.ballVel.set(dirX * speed, isThrough ? 4.2 : 1.0, dirZ * speed);
+      const speed = isThrough ? 27 : 22;
+      this.ballVel.set(dirX * speed, isThrough ? 5.6 : 2.8, dirZ * speed);
     }
 
     passer.facing = Math.atan2(this.ballVel.x, this.ballVel.z);
@@ -1100,8 +1238,10 @@ export class FootballEngine {
     const dist = Math.max(1, _v1.length());
     _v1.normalize();
 
+    const tune = DIFFICULTY_TUNING[this.difficulty];
     const shootStatFactor = 0.88 + (shooter.shooting / 100) * 0.25;
-    const speed = (22 + power * 17) * shootStatFactor * timedBonus;
+    const aiPowerBoost = isHome ? 1.0 : tune.aiShotPowerScale;
+    const speed = (22 + power * 17) * shootStatFactor * timedBonus * aiPowerBoost;
 
     // Slight vertical loft to reach targetY across distance
     const flightTime = dist / speed;
@@ -1146,17 +1286,25 @@ export class FootballEngine {
 
   private updateAI(dt: number) {
     const ballOwnerTeam = this.ballOwner?.team || null;
+    const tune = DIFFICULTY_TUNING[this.difficulty];
 
-    // Find closest away outfielder to ball for pressing
+    // Find closest & second-closest away outfielders to ball for pressing
     let awayPresser: SimPlayer | null = null;
+    let awaySecondPresser: SimPlayer | null = null;
     let minAwayDist = Infinity;
+    let secondAwayDist = Infinity;
     for (const p of this.players) {
       if (p.team === 'away' && p.role !== 'GK') {
         if (this.mode === 'vs_attack' && p.pos.x < -5) continue; // bench inactive away players in VS Attack
         const d = p.pos.distanceToSquared(this.ballPos);
         if (d < minAwayDist) {
+          secondAwayDist = minAwayDist;
+          awaySecondPresser = awayPresser;
           minAwayDist = d;
           awayPresser = p;
+        } else if (d < secondAwayDist) {
+          secondAwayDist = d;
+          awaySecondPresser = p;
         }
       }
     }
@@ -1203,26 +1351,36 @@ export class FootballEngine {
         // Check nearby opponent pressure
         let pressured = false;
         for (const opp of this.players) {
-          if (opp.team !== p.team && opp.pos.distanceToSquared(p.pos) < 11) {
+          if (opp.team !== p.team && opp.pos.distanceToSquared(p.pos) < (isHome ? 11 : 15)) {
             pressured = true;
             break;
           }
         }
 
-        if (distToGoal < 19.5 && Math.random() < dt * 2.8) {
-          const aimZ = (Math.random() - 0.5) * 1.4;
-          this.fireShot(p, 0.58 + Math.random() * 0.3, aimZ);
+        const shootRange = isHome ? 19.5 : this.difficulty === 'super_hard' ? 23.5 : this.difficulty === 'hard' ? 21.5 : 19.5;
+        const shootChance = isHome ? 2.8 : 2.8 * tune.aiShotPowerScale;
+        if (distToGoal < shootRange && Math.random() < dt * shootChance) {
+          const cornerSign = Math.random() > 0.5 ? 1 : -1;
+          const aimZ = isHome
+            ? (Math.random() - 0.5) * 1.4
+            : cornerSign * (0.32 + Math.random() * tune.aimSharpness * 0.65);
+          const shotPower = isHome
+            ? 0.58 + Math.random() * 0.3
+            : THREE.MathUtils.clamp(0.58 + (tune.aiShotPowerScale - 1) * 0.9 + Math.random() * 0.25, 0.55, 0.94);
+          this.fireShot(p, shotPower, aimZ);
           continue;
         }
 
-        if (pressured && Math.random() < dt * 2.2) {
-          this.performPass(p, attackDir, (Math.random() - 0.5) * 0.8, false);
+        const passChance = isHome ? 2.2 : 2.2 * tune.aiPassRate;
+        if (pressured && Math.random() < dt * passChance) {
+          this.performPass(p, attackDir, (Math.random() - 0.5) * 0.8, !isHome && this.difficulty === 'super_hard' && Math.random() < 0.4);
           continue;
         }
 
         // Advance toward goal
         _v1.set(goalX - p.pos.x, 0, -p.pos.z * 0.5).normalize();
-        const speed = 7.4 * (0.85 + (p.pace / 100) * 0.25) * this.opponent.difficulty;
+        const speedMult = isHome ? 1.0 : this.opponent.difficulty * tune.aiSpeedScale;
+        const speed = 7.4 * (0.85 + (p.pace / 100) * 0.25) * speedMult;
         p.vel.x = THREE.MathUtils.damp(p.vel.x, _v1.x * speed, 8, dt);
         p.vel.z = THREE.MathUtils.damp(p.vel.z, _v1.z * speed, 8, dt);
         p.facing = Math.atan2(p.vel.x, p.vel.z);
@@ -1230,8 +1388,13 @@ export class FootballEngine {
       }
 
       // Outfield AI without ball
+      const allowSecondPress =
+        tune.doublePress &&
+        p === awaySecondPresser &&
+        this.ballPos.x < 12;
       const shouldPress =
         p === awayPresser ||
+        allowSecondPress ||
         p === homeHelper ||
         (!this.ballOwner && isHome && p.pos.distanceToSquared(this.ballPos) < 42);
 
@@ -1242,7 +1405,7 @@ export class FootballEngine {
         const dist = _v1.length();
         if (dist > 0.1) _v1.divideScalar(dist);
 
-        const diffScale = isHome ? 1.0 : this.opponent.difficulty;
+        const diffScale = isHome ? 1.0 : this.opponent.difficulty * tune.aiSpeedScale;
         const speed = 7.8 * (0.85 + (p.pace / 100) * 0.24) * diffScale;
         p.vel.x = THREE.MathUtils.damp(p.vel.x, _v1.x * speed, 9, dt);
         p.vel.z = THREE.MathUtils.damp(p.vel.z, _v1.z * speed, 9, dt);
@@ -1254,8 +1417,8 @@ export class FootballEngine {
           this.ballOwner &&
           this.ballOwner.team === 'home' &&
           this.ballOwner.skillTimer <= 0 &&
-          dist < 1.9 &&
-          Math.random() < dt * 1.9 * this.opponent.difficulty
+          dist < (this.difficulty === 'super_hard' ? 2.15 : 1.9) &&
+          Math.random() < dt * 1.9 * this.opponent.difficulty * tune.aiTackleRate
         ) {
           this.triggerTackle(p, _v1.x, _v1.z);
         }
@@ -1296,6 +1459,7 @@ export class FootballEngine {
   private updateGoalkeeperAI(gk: SimPlayer, dt: number) {
     const isHome = gk.team === 'home';
     const goalX = isHome ? -HALF_LEN + 1.35 : HALF_LEN - 1.35;
+    const gkScale = isHome ? 1.0 : DIFFICULTY_TUNING[this.difficulty].gkScale;
 
     if (this.ballOwner === gk) {
       // GK quickly distributes pass to an open teammate
@@ -1307,7 +1471,7 @@ export class FootballEngine {
 
     if (gk.diveTimer > 0) {
       gk.diveTimer -= dt;
-      gk.vel.set(0, 0, gk.diveDirZ * 9.5);
+      gk.vel.set(0, 0, gk.diveDirZ * 9.5 * gkScale);
       return;
     }
 
@@ -1327,7 +1491,7 @@ export class FootballEngine {
     const dist = _v1.length();
     if (dist > 0.15) {
       _v1.divideScalar(dist);
-      const speed = Math.min(8.5, dist * 5.2);
+      const speed = Math.min(8.5 * gkScale, dist * 5.2 * gkScale);
       gk.vel.x = THREE.MathUtils.damp(gk.vel.x, _v1.x * speed, 12, dt);
       gk.vel.z = THREE.MathUtils.damp(gk.vel.z, _v1.z * speed, 12, dt);
     } else {
@@ -1337,14 +1501,16 @@ export class FootballEngine {
 
     // Trigger diving save if fast shot approaches GK goal
     const shotHeadingTowardGoal = isHome ? this.ballVel.x < -9 : this.ballVel.x > 9;
+    const diveRange = 11 * (0.9 + 0.12 * gkScale);
+    const diveThresh = !isHome && this.difficulty === 'super_hard' ? 0.35 : 0.55;
     if (
       !this.ballOwner &&
       shotHeadingTowardGoal &&
-      distFromGoal < 11 &&
+      distFromGoal < diveRange &&
       Math.abs(this.ballPos.z) < GOAL_WIDTH * 0.65
     ) {
       const zDiff = this.ballPos.z + this.ballVel.z * 0.22 - gk.pos.z;
-      if (Math.abs(zDiff) > 0.55) {
+      if (Math.abs(zDiff) > diveThresh) {
         gk.diveTimer = 0.42;
         gk.diveDirZ = Math.sign(zDiff);
       }
@@ -1706,8 +1872,8 @@ export class FootballEngine {
       const p = this.players[i];
       if (p.stunTimer > 0) continue;
 
-      const reach = p.role === 'GK' ? (p.diveTimer > 0 ? 1.55 : 1.1) : 0.92;
-      const maxH = p.role === 'GK' ? 2.2 : 1.45;
+      const reach = p.role === 'GK' ? (p.diveTimer > 0 ? 1.55 : 1.1) : 0.96;
+      const maxH = p.role === 'GK' ? 2.2 : 1.68;
       if (this.ballPos.y > maxH) continue;
 
       const dx = this.ballPos.x - p.pos.x;
@@ -1917,6 +2083,8 @@ export class FootballEngine {
       chanceLabel: this.chanceLabel,
       stats: { ...this.stats },
       cameraPreset: this.cameraPreset,
+      difficulty: this.difficulty,
+      autoSwitch: this.autoSwitch,
     };
   }
 

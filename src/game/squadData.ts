@@ -380,3 +380,46 @@ export function computeTeamOvr(starters: PlayerCard[]): number {
   const total = starters.reduce((acc, p) => acc + p.ovr, 0);
   return Math.round(total / starters.length);
 }
+
+function upgradeCard(base: Omit<PlayerCard, 'level'>, bonus: number): PlayerCard {
+  return {
+    ...base,
+    ovr: Math.min(99, base.ovr + bonus),
+    pace: Math.min(99, base.pace + bonus),
+    shooting: Math.min(99, base.shooting + bonus),
+    passing: Math.min(99, base.passing + bonus),
+    dribbling: Math.min(99, base.dribbling + bonus),
+    defending: Math.min(99, base.defending + bonus),
+    level: 1 + bonus,
+  };
+}
+
+export function buildRecovered90Club(): {
+  squad: PlayerCard[];
+  reserves: PlayerCard[];
+  formation: FormationId;
+} {
+  const byId = (id: string) => {
+    const found =
+      PACK_POOL.find((p) => p.id === id) ||
+      INITIAL_ROSTER.find((p) => p.id === id);
+    return found || INITIAL_ROSTER[0];
+  };
+
+  // Exact 2-2-1 lineup: GK 90 Kovac, LCB 87 Sato, RCB 89 Mansour, LCM 93 Santos, RCM 91 Sterling, ST 91 Vance
+  const squad: PlayerCard[] = [
+    upgradeCard(byId('gk-kovac'), 0),    // 90 GK
+    upgradeCard(byId('mid-sato'), 0),    // 87 LCB
+    upgradeCard(byId('def-hakim'), 1),   // 89 RCB
+    upgradeCard(byId('fwd-santos'), 0),  // 93 LCM
+    upgradeCard(byId('mid-belli'), 1),   // 91 RCM
+    upgradeCard(byId('fwd-vance'), 3),   // 91 ST
+  ];
+
+  const reserves: PlayerCard[] = [
+    upgradeCard(byId('fwd-mbala'), 0),   // 92 Mbala
+  ];
+
+  return { squad, reserves, formation: '2-2-1' };
+}
+

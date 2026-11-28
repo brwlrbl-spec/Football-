@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, RotateCcw, Home, Camera, Trophy, Coins } from 'lucide-react';
+import { Play, RotateCcw, Home, Camera, Trophy, Coins, Settings } from 'lucide-react';
 import type { HudSnapshot } from '../game/types';
 
 interface MatchModalProps {
@@ -8,6 +8,7 @@ interface MatchModalProps {
   onResume: () => void;
   onRestart: () => void;
   onToggleCamera: () => void;
+  onOpenSettings: () => void;
   onQuitToTitle: () => void;
 }
 
@@ -17,6 +18,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   onResume,
   onRestart,
   onToggleCamera,
+  onOpenSettings,
   onQuitToTitle,
 }) => {
   const isPaused = hud.phase === 'paused';
@@ -117,6 +119,19 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             >
               <Play className="w-4 h-4 fill-current" />
               <span>Resume Match</span>
+            </button>
+          )}
+
+          {isPaused && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-sm cursor-pointer"
+            >
+              <Settings className="w-4 h-4 text-emerald-400" />
+              <span>
+                Settings (Auto-Switch: {hud.autoSwitch ? 'ON' : 'OFF'})
+              </span>
             </button>
           )}
 
