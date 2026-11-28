@@ -13,7 +13,7 @@ import { SquadModal } from './components/SquadModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { soundEngine } from './game/audio';
 import { FootballEngine } from './game/engine';
-import { INITIAL_ROSTER, OPPONENT_CLUBS } from './game/squadData';
+import { INITIAL_ROSTER, OPPONENT_CLUBS, calculateMatchReward } from './game/squadData';
 import type {
   DifficultyLevel,
   FormationId,
@@ -155,12 +155,9 @@ export default function App() {
 
   const handleMatchEnd = useCallback((finalSnap: HudSnapshot) => {
     const won = finalSnap.homeScore > finalSnap.awayScore;
-    const drew = finalSnap.homeScore === finalSnap.awayScore;
-    const baseReward = won ? 450 : drew ? 240 : 140;
-    const goalBonus = Math.max(0, finalSnap.homeScore) * 50;
-    const reward = baseReward + goalBonus;
-    setCoinsAwarded(reward);
-    setCoins((prev) => prev + reward);
+    const { totalCoins } = calculateMatchReward(finalSnap);
+    setCoinsAwarded(totalCoins);
+    setCoins((prev) => prev + totalCoins);
     if (won) {
       setWins((prev) => prev + 1);
     }

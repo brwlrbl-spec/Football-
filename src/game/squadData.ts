@@ -1,4 +1,10 @@
-import type { FormationId, OpponentClub, PlayerCard } from './types';
+import type {
+  DifficultyLevel,
+  FormationId,
+  HudSnapshot,
+  OpponentClub,
+  PlayerCard,
+} from './types';
 
 export const FORMATIONS: Record<
   FormationId,
@@ -422,4 +428,58 @@ export function buildRecovered90Club(): {
 
   return { squad, reserves, formation: '2-2-1' };
 }
+
+export const DIFFICULTY_REWARDS: Record<
+  DifficultyLevel,
+  { label: string; multiplier: number }
+> = {
+  normal: { label: 'Normal', multiplier: 1.0 },
+  hard: { label: 'Hard', multiplier: 1.5 },
+  super_hard: { label: 'Super Hard', multiplier: 2.25 },
+};
+
+export function getOpponentRewardMultiplier(shortCode: string): number {
+  const club = OPPONENT_CLUBS.find((c) => c.shortCode === shortCode);
+  if (!club) return 1.0;
+  if (club.ovr >= 92) return 1.45;
+  if (club.ovr >= 89) return 1.25;
+  if (club.ovr >= 85) return 1.1;
+  return 1.0;
+}
+
+export interface MatchRewardBreakdown {
+  baseReward: number;
+  goalBonus: number;
+  difficultyMultiplier: number;
+  opponentMultiplier: number;
+  totalMultiplier: number;
+  difficultyBonusCoins: number;
+  totalCoins: number;
+}
+
+export function calculateMatchReward(
+  snap: Pick<HudSnapshot, 'homeScore' | 'awayScore' | 'difficulty' | 'awayShort'>
+): MatchRewardBreakdown {
+  const won = snap.homeScore > snap.awayScore;
+  const drew = snap.homeScore === snap.awayScore;
+  const baseReward = won ? 450 : drew ? 240 : 140;
+  const goalBonus = Math.max(0, snap.homeScore) * 50;
+  const difficultyMultiplier = DIFFICULTY_REWARDS[snap.difficulty].multiplier;
+  const opponentMultiplier = getOpponentRewardMultiplier(snap.awayShort);
+  const totalMultiplier = difficultyMultiplier * opponentMultiplier;
+  const rawTotal = baseReward + goalBonus;
+  const totalCoins = Math.round(rawTotal * totalMultiplier);
+  const difficultyBonusCoins = Math.max(0, totalCoins - rawTotal);
+
+  return {
+    baseReward,
+    goalBonus,
+    difficultyMultiplier,
+    opponentMultiplier,
+    totalMultiplier,
+    difficultyBonusCoins,
+    totalCoins,
+  };
+}
+
 

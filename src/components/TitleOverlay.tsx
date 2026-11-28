@@ -1,6 +1,12 @@
 import React from 'react';
 import { Volume2, VolumeX, Users, PackageOpen, Play, Settings } from 'lucide-react';
-import { FORMATIONS, OPPONENT_CLUBS, computeTeamOvr } from '../game/squadData';
+import {
+  DIFFICULTY_REWARDS,
+  FORMATIONS,
+  OPPONENT_CLUBS,
+  computeTeamOvr,
+  getOpponentRewardMultiplier,
+} from '../game/squadData';
 import type {
   DifficultyLevel,
   FormationId,
@@ -191,11 +197,14 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               }}
               className="w-full px-3 py-2.5 rounded-lg bg-slate-900/95 border border-slate-700 text-sm text-slate-100 font-medium focus:outline-none focus:border-emerald-400 cursor-pointer"
             >
-              {OPPONENT_CLUBS.map((club) => (
-                <option key={club.id} value={club.id}>
-                  {club.name} ({club.ovr} OVR)
-                </option>
-              ))}
+              {OPPONENT_CLUBS.map((club) => {
+                const mult = getOpponentRewardMultiplier(club.shortCode);
+                return (
+                  <option key={club.id} value={club.id}>
+                    {club.name} ({club.ovr} OVR · {mult}×)
+                  </option>
+                );
+              })}
             </select>
           </div>
 
@@ -220,15 +229,24 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
         {/* AI Difficulty Selector */}
         <div className="space-y-1.5">
-          <div className="text-xs font-semibold text-slate-400">AI Difficulty</div>
+          <div className="flex items-center justify-between text-xs font-semibold">
+            <span className="text-slate-400">AI Difficulty</span>
+            <span className="font-mono-num text-amber-300">
+              {(
+                DIFFICULTY_REWARDS[difficulty].multiplier *
+                getOpponentRewardMultiplier(opponent.shortCode)
+              ).toFixed(2).replace(/\.00$/, '')}
+              × Match Coins
+            </span>
+          </div>
           <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-900/90 border border-slate-800 rounded-lg">
             {(
               [
-                ['normal', 'Normal', 'bg-emerald-500 text-slate-950'],
-                ['hard', 'Hard', 'bg-amber-400 text-slate-950'],
-                ['super_hard', 'Super Hard', 'bg-rose-500 text-white'],
+                ['normal', 'Normal', '1×', 'bg-emerald-500 text-slate-950'],
+                ['hard', 'Hard', '1.5×', 'bg-amber-400 text-slate-950'],
+                ['super_hard', 'Super Hard', '2.25×', 'bg-rose-500 text-white'],
               ] as const
-            ).map(([id, label, activeCls]) => (
+            ).map(([id, label, multLabel, activeCls]) => (
               <button
                 key={id}
                 type="button"
@@ -237,7 +255,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                   difficulty === id ? activeCls : 'text-slate-300 hover:bg-slate-800'
                 }`}
               >
-                {label}
+                {label} · {multLabel}
               </button>
             ))}
           </div>

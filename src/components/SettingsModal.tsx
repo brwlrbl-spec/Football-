@@ -22,20 +22,20 @@ const DIFFICULTY_OPTIONS: {
 }[] = [
   {
     id: 'normal',
-    label: 'Normal',
-    desc: 'Balanced pace & standard AI defending.',
+    label: 'Normal · 1×',
+    desc: 'Balanced pace & standard AI defending (1.0× Coins).',
     activeClass: 'bg-emerald-500 text-slate-950 border-emerald-400',
   },
   {
     id: 'hard',
-    label: 'Hard',
-    desc: 'Faster pressing, sharper shots & quicker keepers.',
+    label: 'Hard · 1.5×',
+    desc: 'Faster pressing, sharper shots & quicker keepers (+50% Coins).',
     activeClass: 'bg-amber-400 text-slate-950 border-amber-300',
   },
   {
     id: 'super_hard',
-    label: 'Super Hard',
-    desc: 'Relentless double-press, elite GK saves & lethal counters.',
+    label: 'Super Hard · 2.25×',
+    desc: 'Relentless double-press, elite GK saves & lethal counters (+125% Coins).',
     activeClass: 'bg-rose-500 text-white border-rose-400',
   },
 ];

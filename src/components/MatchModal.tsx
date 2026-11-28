@@ -1,5 +1,6 @@
 import React from 'react';
 import { Play, RotateCcw, Home, Camera, Trophy, Coins, Settings } from 'lucide-react';
+import { DIFFICULTY_REWARDS, calculateMatchReward } from '../game/squadData';
 import type { HudSnapshot } from '../game/types';
 
 interface MatchModalProps {
@@ -84,29 +85,43 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             </div>
           ))}
 
-          {isFulltime && coinsAwarded > 0 && (
-            <div className="pt-2.5 mt-2 border-t border-slate-800 space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span>Result Bonus</span>
-                <span className="font-mono-num text-slate-200">
-                  +{hud.homeScore > hud.awayScore ? 450 : hud.homeScore === hud.awayScore ? 240 : 140} Coins
-                </span>
+          {isFulltime && coinsAwarded > 0 && (() => {
+            const reward = calculateMatchReward(hud);
+            const diffLabel = DIFFICULTY_REWARDS[hud.difficulty].label;
+            return (
+              <div className="pt-2.5 mt-2 border-t border-slate-800 space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>Result Bonus</span>
+                  <span className="font-mono-num text-slate-200">
+                    +{reward.baseReward} Coins
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>Goals Scored ({hud.homeScore} × 50)</span>
+                  <span className="font-mono-num text-emerald-400">
+                    +{reward.goalBonus} Coins
+                  </span>
+                </div>
+                {reward.difficultyBonusCoins > 0 && (
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span>
+                      {diffLabel} ({reward.difficultyMultiplier}×) · {hud.awayShort} ({reward.opponentMultiplier}×)
+                    </span>
+                    <span className="font-mono-num text-sky-400">
+                      +{reward.difficultyBonusCoins} Coins
+                    </span>
+                  </div>
+                )}
+                <div className="pt-1 flex items-center justify-between text-sm font-bold text-amber-300">
+                  <span className="flex items-center gap-1.5">
+                    <Coins className="w-4 h-4" />
+                    <span>Total Match Reward</span>
+                  </span>
+                  <span className="font-mono-num">+{coinsAwarded} Coins</span>
+                </div>
               </div>
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span>Goals Scored ({hud.homeScore} × 50)</span>
-                <span className="font-mono-num text-emerald-400">
-                  +{Math.max(0, hud.homeScore) * 50} Coins
-                </span>
-              </div>
-              <div className="pt-1 flex items-center justify-between text-sm font-bold text-amber-300">
-                <span className="flex items-center gap-1.5">
-                  <Coins className="w-4 h-4" />
-                  <span>Total Match Reward</span>
-                </span>
-                <span className="font-mono-num">+{coinsAwarded} Coins</span>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* Actions */}
