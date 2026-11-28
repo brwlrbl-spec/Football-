@@ -129,7 +129,9 @@ export default function App() {
   const handleMatchEnd = useCallback((finalSnap: HudSnapshot) => {
     const won = finalSnap.homeScore > finalSnap.awayScore;
     const drew = finalSnap.homeScore === finalSnap.awayScore;
-    const reward = won ? 450 : drew ? 240 : 140;
+    const baseReward = won ? 450 : drew ? 240 : 140;
+    const goalBonus = Math.max(0, finalSnap.homeScore) * 50;
+    const reward = baseReward + goalBonus;
     setCoinsAwarded(reward);
     setCoins((prev) => prev + reward);
     if (won) {

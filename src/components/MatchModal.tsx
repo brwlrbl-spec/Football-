@@ -83,12 +83,26 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           ))}
 
           {isFulltime && coinsAwarded > 0 && (
-            <div className="pt-2 mt-2 border-t border-slate-800 flex items-center justify-between text-sm font-bold text-amber-300">
-              <span className="flex items-center gap-1.5">
-                <Coins className="w-4 h-4" />
-                <span>Match Reward</span>
-              </span>
-              <span className="font-mono-num">+{coinsAwarded} Coins</span>
+            <div className="pt-2.5 mt-2 border-t border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Result Bonus</span>
+                <span className="font-mono-num text-slate-200">
+                  +{hud.homeScore > hud.awayScore ? 450 : hud.homeScore === hud.awayScore ? 240 : 140} Coins
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Goals Scored ({hud.homeScore} × 50)</span>
+                <span className="font-mono-num text-emerald-400">
+                  +{Math.max(0, hud.homeScore) * 50} Coins
+                </span>
+              </div>
+              <div className="pt-1 flex items-center justify-between text-sm font-bold text-amber-300">
+                <span className="flex items-center gap-1.5">
+                  <Coins className="w-4 h-4" />
+                  <span>Total Match Reward</span>
+                </span>
+                <span className="font-mono-num">+{coinsAwarded} Coins</span>
+              </div>
             </div>
           )}
         </div>
