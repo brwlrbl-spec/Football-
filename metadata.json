@@ -1,0 +1,6 @@
+{
+  "name": "Striker XI FC",
+  "description": "3D stadium football game with Head-to-Head matches, VS Attack blitz mode, and Ultimate Squad building.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
