@@ -54,6 +54,7 @@ interface SimPlayer {
   stamina: number; // 0..1
   stridePhase: number;
   tackleTimer: number;
+  tackleCooldown: number;
   stunTimer: number;
   skillTimer: number;
   skillCooldown: number;
@@ -199,6 +200,8 @@ export class FootballEngine {
   private ballOwner: SimPlayer | null = null;
   private lastTouchPlayer: SimPlayer | null = null;
   private pickupLockTimer = 0;
+  private postStealGraceTimer = 0;
+  private kickoffGraceTimer = 0;
 
   // Input state
   private keys = new Set<string>();
@@ -473,6 +476,7 @@ export class FootballEngine {
         stamina: 1,
         stridePhase: idx * 0.7,
         tackleTimer: 0,
+        tackleCooldown: 0,
         stunTimer: 0,
         skillTimer: 0,
         skillCooldown: 0,
@@ -520,6 +524,7 @@ export class FootballEngine {
         stamina: 1,
         stridePhase: idx * 0.9,
         tackleTimer: 0,
+        tackleCooldown: 0,
         stunTimer: 0,
         skillTimer: 0,
         skillCooldown: 0,
@@ -553,6 +558,8 @@ export class FootballEngine {
     this.shotCharge = 0;
     this.isChargingShot = false;
     this.autoSwitchCooldown = 0;
+    this.postStealGraceTimer = 0;
+    this.kickoffGraceTimer = 0;
 
     this.spawnTeams(config.squad, config.formation, config.opponent);
 
@@ -605,20 +612,25 @@ export class FootballEngine {
     this.ballSpinY = 0;
     this.ballOwner = null;
     this.pickupLockTimer = 0.2;
+    this.postStealGraceTimer = 0;
+    this.kickoffGraceTimer = 0.85;
     this.shotCharge = 0;
     this.isChargingShot = false;
 
     for (const p of this.players) {
       p.pos.copy(p.homePos);
-      // Push kickoff team striker to center circle
+      // Push kickoff team striker to center circle; keep midfield support slightly back from center
       if (p.team === kickoffTeam && p.role === 'FWD') {
         p.pos.set(kickoffTeam === 'home' ? -0.9 : 0.9, 0, 0);
       } else if (p.team !== kickoffTeam && p.role === 'FWD') {
         p.pos.set(p.team === 'home' ? -8 : 8, 0, 0);
+      } else if (p.role === 'MID') {
+        p.pos.x = p.team === 'home' ? Math.min(p.homePos.x, -8.5) : Math.max(p.homePos.x, 8.5);
       }
       p.vel.set(0, 0, 0);
       p.facing = p.team === 'home' ? Math.PI / 2 : -Math.PI / 2;
       p.tackleTimer = 0;
+      p.tackleCooldown = 0;
       p.stunTimer = 0;
       p.skillTimer = 0;
       p.diveTimer = 0;
@@ -864,6 +876,8 @@ export class FootballEngine {
     if (this.phase !== 'playing') return;
 
     this.pickupLockTimer = Math.max(0, this.pickupLockTimer - dt);
+    this.postStealGraceTimer = Math.max(0, this.postStealGraceTimer - dt);
+    this.kickoffGraceTimer = Math.max(0, this.kickoffGraceTimer - dt);
     this.autoSwitchCooldown = Math.max(0, this.autoSwitchCooldown - dt);
     this.updateAutoSwitch();
     this.handlePlayerInput(dt);
@@ -923,13 +937,16 @@ export class FootballEngine {
           tune.vsRivalIntervalMin + Math.random() * tune.vsRivalIntervalSpread;
       }
 
-      // If away team holds or clears the ball past midfield in VS Attack, advance to next chance
-      if (
-        (this.ballOwner && this.ballOwner.team === 'away') ||
-        this.ballPos.x < 2
-      ) {
+      // If away team holds or clears the ball away from the attacking third in VS Attack, advance to next chance
+      const awayHasBall = Boolean(this.ballOwner && this.ballOwner.team === 'away');
+      const clearedAway =
+        this.ballPos.x < 4 ||
+        (!this.ballOwner && this.ballPos.x < 10 && this.ballVel.x < -6);
+
+      if (awayHasBall || clearedAway) {
         this.vsPossessionLostTimer += dt;
-        if (this.vsPossessionLostTimer > 1.75) {
+        const resetDelay = this.ballOwner?.role === 'GK' ? 0.35 : 0.8;
+        if (this.vsPossessionLostTimer > resetDelay) {
           this.setupVsChance();
         }
       } else {
@@ -1167,6 +1184,7 @@ export class FootballEngine {
 
     this.ballOwner = null;
     this.pickupLockTimer = 0.16;
+    this.postStealGraceTimer = 0;
     this.lastTouchPlayer = passer;
 
     if (bestTarget) {
@@ -1258,6 +1276,7 @@ export class FootballEngine {
     this.ballOwner = null;
     this.lastTouchPlayer = shooter;
     this.pickupLockTimer = 0.22;
+    this.postStealGraceTimer = 0;
     shooter.facing = Math.atan2(this.ballVel.x, this.ballVel.z);
 
     if (isHome) this.stats.homeShots++;
@@ -1278,6 +1297,7 @@ export class FootballEngine {
 
   private triggerTackle(player: SimPlayer, dirX: number, dirZ: number) {
     player.tackleTimer = 0.34;
+    player.tackleCooldown = player.team === 'away' ? 1.45 : 0.45;
     player.vel.set(dirX * 13.8, 0, dirZ * 13.8);
     player.facing = Math.atan2(dirX, dirZ);
     soundEngine.playTackle();
@@ -1387,11 +1407,14 @@ export class FootballEngine {
         continue;
       }
 
-      // Outfield AI without ball
+      // Outfield AI without ball: away only double-presses when defending its own half and spaced apart
       const allowSecondPress =
         tune.doublePress &&
+        this.kickoffGraceTimer <= 0 &&
         p === awaySecondPresser &&
-        this.ballPos.x < 12;
+        awayPresser !== null &&
+        p.pos.distanceToSquared(awayPresser.pos) > 10 &&
+        this.ballPos.x > 6;
       const shouldPress =
         p === awayPresser ||
         allowSecondPress ||
@@ -1411,9 +1434,12 @@ export class FootballEngine {
         p.vel.z = THREE.MathUtils.damp(p.vel.z, _v1.z * speed, 9, dt);
         p.facing = Math.atan2(p.vel.x, p.vel.z);
 
-        // AI Tackle check against human ball carrier
+        // AI Tackle check against human ball carrier (respecting tackle cooldown & post-steal grace)
         if (
           !isHome &&
+          p.tackleCooldown <= 0 &&
+          this.postStealGraceTimer <= 0 &&
+          this.kickoffGraceTimer <= 0 &&
           this.ballOwner &&
           this.ballOwner.team === 'home' &&
           this.ballOwner.skillTimer <= 0 &&
@@ -1522,6 +1548,7 @@ export class FootballEngine {
       const p = this.players[i];
       p.skillTimer = Math.max(0, p.skillTimer - dt);
       p.skillCooldown = Math.max(0, p.skillCooldown - dt);
+      p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
       p.stunTimer = Math.max(0, p.stunTimer - dt);
 
       if (p.tackleTimer > 0) {
@@ -1563,14 +1590,19 @@ export class FootballEngine {
         p.tackleTimer > 0.08 &&
         this.ballOwner &&
         this.ballOwner.team !== p.team &&
-        this.ballOwner.skillTimer <= 0
+        this.ballOwner.skillTimer <= 0 &&
+        (p.team === 'home' || this.postStealGraceTimer <= 0)
       ) {
         const d = p.pos.distanceTo(this.ballPos);
         if (d < 1.18) {
-          this.ballOwner.stunTimer = 0.55;
+          this.ballOwner.stunTimer = 0.58;
           this.ballOwner = p;
           this.lastTouchPlayer = p;
           this.pickupLockTimer = 0.2;
+          this.postStealGraceTimer = 0.7;
+          // Clean tackle winner immediately recovers without whiff-stun
+          p.tackleTimer = 0;
+          p.stunTimer = 0;
           if (p.team === 'home') {
             this.stats.homeTackles++;
             const idx = this.players.indexOf(p);
@@ -1773,6 +1805,12 @@ export class FootballEngine {
       this.ballPos.y < GOAL_HEIGHT
     ) {
       const scoringTeam: 'home' | 'away' = this.ballPos.x > 0 ? 'home' : 'away';
+      // In VS Attack, clearances into the unguarded home goal end the chance instead of awarding a goal
+      if (this.mode === 'vs_attack' && scoringTeam === 'away') {
+        this.setupVsChance();
+        return true;
+      }
+
       const goalRig: GoalRig =
         this.ballPos.x > 0 ? this.stadium.goalRight : this.stadium.goalLeft;
       goalRig.rippleIntensity = 1.0;
@@ -1802,8 +1840,12 @@ export class FootballEngine {
       return true;
     }
 
-    // Touchlines (out for throw-in)
+    // Touchlines (out for throw-in, or next chance in VS Attack)
     if (Math.abs(this.ballPos.z) > HALF_WID + 0.45) {
+      if (this.mode === 'vs_attack') {
+        this.setupVsChance();
+        return true;
+      }
       const restartZ = Math.sign(this.ballPos.z) * (HALF_WID - 0.8);
       const restartX = THREE.MathUtils.clamp(this.ballPos.x, -HALF_LEN + 3, HALF_LEN - 3);
       const restartTeam: 'home' | 'away' =
